@@ -1,0 +1,492 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>GUERRA DE ACERO 2.0</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;background:#101820;font-family:Arial;touch-action:none}
+button{border:0;border-radius:12px;padding:13px;font-weight:bold;cursor:pointer}
+.screen{position:fixed;inset:0;z-index:20;background:linear-gradient(#263b4b,#090d12);color:white;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:18px}
+h1{font-size:36px;text-shadow:0 3px 10px black}
+.big{background:#238b45;color:white;font-size:21px;padding:17px 35px;margin:8px}
+.option{background:#eee;color:#111;margin:5px;font-size:17px}
+.hud{position:fixed;z-index:5;color:white;font-weight:bold;text-shadow:2px 2px 3px black}
+#life{top:12px;left:12px;font-size:22px}
+#score{top:12px;left:50%;transform:translateX(-50%)}
+#ammo{top:40px;right:12px;text-align:right}
+#cross{top:50%;left:50%;transform:translate(-50%,-50%);font-size:30px}
+#controls button{position:fixed;z-index:7;color:white;background:#18232cdd}
+#fire{right:20px;bottom:25px;width:90px;height:90px;background:#b32626dd}
+#reload{right:125px;bottom:35px}
+#jump{left:145px;bottom:30px}
+#run{left:145px;bottom:100px}
+#grenade{right:25px;bottom:135px}
+#weapon{right:120px;bottom:100px}
+#stick{left:20px;bottom:20px;width:105px;height:105px;border-radius:50%;background:#ffffff33;color:white;z-index:8}
+#stick:after{content:"◉"}
+#flash{position:fixed;inset:0;background:white;opacity:0;z-index:15;pointer-events:none}
+</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+</head>
+<body>
+
+<div id="menu" class="screen">
+<h1>⚔️ GUERRA DE ACERO 2.0</h1>
+<p>EL EJÉRCITO CONTRA LOS ROBOTS</p>
+<button class="big" onclick="showTeams()">▶ JUGAR</button>
+<p>WASD: moverse · Ratón: mirar · Clic: disparar</p>
+<p>SHIFT: correr · ESPACIO: saltar · R: recargar</p>
+</div>
+
+<div id="teams" class="screen" style="display:none">
+<h1>ELIGE TU EQUIPO</h1>
+<button class="big" onclick="team('army')">🪖 EJÉRCITO</button>
+<button class="big" style="background:#555" onclick="team('robots')">🤖 ROBOTS</button>
+</div>
+
+<div id="setup" class="screen" style="display:none">
+<h1>PREPARACIÓN</h1>
+<p>Arma principal</p>
+<div>
+<button class="option" onclick="choose('rifle',this)">🔫 METRALLETA</button>
+<button class="option" onclick="choose('shotgun',this)">💥 ESCOPETA</button>
+</div>
+<p>Dificultad</p>
+<div>
+<button class="option" onclick="difficulty='easy';select(this)">FÁCIL</button>
+<button class="option" onclick="difficulty='normal';select(this)" style="border:2px solid gold">NORMAL</button>
+<button class="option" onclick="difficulty='hard';select(this)">DIFÍCIL</button>
+</div>
+<button class="big" onclick="startGame()">EMPEZAR</button>
+</div>
+
+<div id="end" class="screen" style="display:none">
+<h1 id="result">FIN DEL COMBATE</h1>
+<button class="big" onclick="location.reload()">VOLVER A JUGAR</button>
+</div>
+
+<div class="hud" id="life">❤️ 100</div>
+<div class="hud" id="score">EJÉRCITO 10 - 10 ROBOTS</div>
+<div class="hud" id="ammo">30 / 30</div>
+<div class="hud" id="cross">+</div>
+<div id="flash"></div>
+
+<div id="controls">
+<button id="stick"></button>
+<button id="fire">DISPARAR</button>
+<button id="reload">↻ RECARGAR</button>
+<button id="jump">⬆ SALTAR</button>
+<button id="run">🏃 CORRER</button>
+<button id="grenade">💣</button>
+<button id="weapon">ARMA</button>
+</div>
+
+<script>
+let scene,camera,renderer;
+let teamName,weapon='rifle',difficulty='normal';
+let bots=[],keys={},yaw=0,pitch=0;
+let hp=100,ammo=30,maxAmmo=30,grenades=3;
+let running=false,shooting=false,playing=false;
+let velocityY=0,onGround=true,lastShot=0;
+let joyX=0,joyY=0,look=false,lastX=0,lastY=0;
+let kills=0,playerSpeed=6;
+const configs={
+ easy:{damage:4,accuracy:.2,interval:1500},
+ normal:{damage:8,accuracy:.4,interval:950},
+ hard:{damage:13,accuracy:.7,interval:550}
+};
+
+function showTeams(){
+ menu.style.display='none';
+ teams.style.display='flex';
+}
+function team(t){
+ teamName=t;
+ teams.style.display='none';
+ setup.style.display='flex';
+}
+function choose(w,b){
+ weapon=w;
+ document.querySelectorAll('.option').forEach(x=>x.style.borderColor='transparent');
+ b.style.borderColor='gold';
+}
+function select(b){
+ document.querySelectorAll('.option').forEach(x=>x.style.borderColor='transparent');
+ b.style.borderColor='gold';
+}
+
+function startGame(){
+ setup.style.display='none';
+ scene=new THREE.Scene();
+ scene.background=new THREE.Color(0x87ceeb);
+ scene.fog=new THREE.Fog(0x87ceeb,35,100);
+
+ camera=new THREE.PerspectiveCamera(75,innerWidth/innerHeight,.1,150);
+ camera.position.set(teamName==='army'?-20:20,1.7,0);
+ yaw=teamName==='army'?-Math.PI/2:Math.PI/2;
+
+ renderer=new THREE.WebGLRenderer({antialias:true});
+ renderer.setSize(innerWidth,innerHeight);
+ renderer.setPixelRatio(Math.min(devicePixelRatio,1.5));
+ document.body.appendChild(renderer.domElement);
+
+ scene.add(new THREE.HemisphereLight(0xffffff,0x555555,1.5));
+ let sun=new THREE.DirectionalLight(0xffffff,1);
+ sun.position.set(20,40,20);
+ scene.add(sun);
+
+ let ground=new THREE.Mesh(
+ new THREE.PlaneGeometry(110,110),
+ new THREE.MeshStandardMaterial({color:0xb29b71})
+ );
+ ground.rotation.x=-Math.PI/2;
+ scene.add(ground);
+
+ // Edificios y obstáculos
+ for(let i=0;i<35;i++){
+ let h=2+Math.random()*4;
+ let box=new THREE.Mesh(
+ new THREE.BoxGeometry(2+Math.random()*2,h,2+Math.random()*2),
+ new THREE.MeshStandardMaterial({color:[0x795548,0x666666,0x4e6247][i%3]})
+ );
+ box.position.set(Math.random()*75-37,h/2,Math.random()*75-37);
+ scene.add(box);
+ }
+
+ // Arma en primera persona
+ let gun=new THREE.Group();
+ let barrel=new THREE.Mesh(
+ new THREE.BoxGeometry(.14,.16,.8),
+ new THREE.MeshStandardMaterial({color:0x171717})
+ );
+ gun.add(barrel);
+ let handle=new THREE.Mesh(
+ new THREE.BoxGeometry(.13,.3,.2),
+ new THREE.MeshStandardMaterial({color:0x553322})
+ );
+ handle.position.y=-.2;
+ gun.add(handle);
+ gun.position.set(.35,-.3,-.7);
+ camera.add(gun);
+ scene.add(camera);
+
+ for(let i=0;i<10;i++){
+ createBot(teamName,true,i);
+ createBot(teamName==='army'?'robots':'army',false,i);
+ }
+
+ if(weapon==='shotgun'){ammo=2;maxAmmo=2}
+ else{ammo=30;maxAmmo=30}
+
+ playing=true;
+ updateHUD();
+ animate();
+}
+
+function createBot(type,ally,i){
+ let group=new THREE.Group();
+ let robot=type==='robots';
+ let color=robot?0x777777:0x315b2d;
+
+ let body=new THREE.Mesh(
+ new THREE.BoxGeometry(.8,1.1,.5),
+ new THREE.MeshStandardMaterial({color})
+ );
+ body.position.y=1.1;
+ group.add(body);
+
+ let head=new THREE.Mesh(
+ new THREE.BoxGeometry(.55,.55,.55),
+ new THREE.MeshStandardMaterial({color:robot?0x444444:0xe0b68a})
+ );
+ head.position.y=2;
+ group.add(head);
+
+ if(robot){
+ for(let x of [-.14,.14]){
+ let eye=new THREE.Mesh(
+ new THREE.BoxGeometry(.1,.1,.05),
+ new THREE.MeshBasicMaterial({color:0xff0000})
+ );
+ eye.position.set(x,2,.29);
+ group.add(eye);
+ }
+ }else{
+ let helmet=new THREE.Mesh(
+ new THREE.BoxGeometry(.65,.22,.65),
+ new THREE.MeshStandardMaterial({color:0x183c19})
+ );
+ helmet.position.y=2.3;
+ group.add(helmet);
+ }
+
+ for(let x of [-.25,.25]){
+ let leg=new THREE.Mesh(
+ new THREE.BoxGeometry(.25,.8,.3),
+ new THREE.MeshStandardMaterial({color})
+ );
+ leg.position.set(x,.4,0);
+ group.add(leg);
+ }
+
+ group.position.set(
+ ally?(teamName==='army'?-25:25)+(Math.random()*7-3): (teamName==='army'?25:-25)+(Math.random()*7-3),
+ 0,
+ -20+i*4
+ );
+
+ group.userData={
+ ally,robot,hp:100,dead:false,
+ next:Date.now()+1000+Math.random()*1500
+ };
+ group.traverse(o=>o.userData.owner=group);
+ scene.add(group);
+ bots.push(group);
+}
+
+function updateHUD(){
+ life.textContent='❤️ '+Math.max(0,Math.ceil(hp));
+ ammo.textContent=(weapon==='shotgun'?'ESCOPETA':'METRALLETA')+' '+ammo+' / '+maxAmmo+' 💣 '+grenades;
+ let a=bots.filter(b=>b.userData.ally&&!b.userData.dead).length;
+ let e=bots.filter(b=>!b.userData.ally&&!b.userData.dead).length;
+ score.textContent='ALIADOS '+a+' - '+e+' ENEMIGOS | BAJAS '+kills;
+}
+
+function damageBot(bot,d){
+ if(bot.userData.dead)return;
+ bot.userData.hp-=d;
+ if(bot.userData.hp<=0){
+ bot.userData.dead=true;
+ bot.rotation.x=-1.3;
+ setTimeout(()=>scene.remove(bot),3000);
+ kills++;
+ updateHUD();
+ let enemies=bots.filter(b=>!b.userData.ally&&!b.userData.dead);
+ if(enemies.length===0)finish(true);
+ }
+}
+
+function shoot(){
+ if(!playing||Date.now()-lastShot<(weapon==='rifle'?120:750))return;
+ if(ammo<=0){reload();return}
+ lastShot=Date.now();
+ ammo--;
+
+ let ray=new THREE.Raycaster();
+ ray.setFromCamera(new THREE.Vector2(0,0),camera);
+ let targets=bots.filter(b=>!b.userData.ally&&!b.userData.dead);
+ let hit=ray.intersectObjects(targets,true);
+ if(hit.length){
+ let bot=hit[0].object.userData.owner;
+ if(bot)damageBot(bot,weapon==='shotgun'?55:18);
+ }
+ updateHUD();
+}
+
+function reload(){
+ if(ammo===maxAmmo)return;
+ ammo=maxAmmo;
+ updateHUD();
+}
+
+function throwGrenade(){
+ if(!playing||grenades<=0)return;
+ grenades--;
+ let g=new THREE.Mesh(
+ new THREE.SphereGeometry(.18),
+ new THREE.MeshStandardMaterial({color:0x267d32})
+ );
+ g.position.copy(camera.position);
+ scene.add(g);
+ let dir=new THREE.Vector3();
+ camera.getWorldDirection(dir);
+ let vel=dir.multiplyScalar(15);
+ vel.y+=7;
+ let count=0;
+ let timer=setInterval(()=>{
+ count++;
+ vel.y-=.35;
+ g.position.add(vel.clone().multiplyScalar(.06));
+ if(count>35){
+ clearInterval(timer);
+ bots.forEach(b=>{
+ if(!b.userData.dead&&b.position.distanceTo(g.position)<7){
+ damageBot(b,70);
+ }
+ });
+ scene.remove(g);
+ updateHUD();
+ }
+ },30);
+ updateHUD();
+}
+
+function botThink(b,dt){
+ let u=b.userData;
+ if(u.dead)return;
+
+ let targets=bots.filter(x=>x.userData.ally!==u.ally&&!x.userData.dead);
+ let target=null,dist=999;
+
+ targets.forEach(x=>{
+ let d=b.position.distanceTo(x.position);
+ if(d<dist){dist=d;target=x}
+ });
+
+ let playerDist=b.position.distanceTo(camera.position);
+ if(!u.ally&&playerDist<dist){
+ target=null;
+ dist=playerDist;
+ }
+
+ let pos=target?target.position:camera.position;
+ b.lookAt(pos.x,0,pos.z);
+
+ let dir=new THREE.Vector3().subVectors(pos,b.position);
+ dir.y=0;
+ dir.normalize();
+
+ if(dist>8){
+ b.position.add(dir.multiplyScalar(3.2*dt));
+ }
+
+ if(Date.now()>u.next&&dist<30){
+ u.next=Date.now()+configs[difficulty].interval+Math.random()*500;
+ if(Math.random()<configs[difficulty].accuracy){
+ if(target)damageBot(target,10);
+ else if(!u.ally){
+ hp-=configs[difficulty].damage;
+ if(hp<=0)finish(false);
+ updateHUD();
+ }
+ }
+ }
+}
+
+function finish(win){
+ if(!playing)return;
+ playing=false;
+ end.style.display='flex';
+ result.textContent=win?'🏆 ¡VICTORIA!':'💀 HAS PERDIDO';
+}
+
+function jump(){
+ if(onGround&&playing){
+ velocityY=8;
+ onGround=false;
+ }
+}
+
+function animate(){
+ requestAnimationFrame(animate);
+ if(!renderer)return;
+
+ let dt=Math.min(.05,clockDelta());
+ if(playing){
+ camera.rotation.order='YXZ';
+ camera.rotation.y=yaw;
+ camera.rotation.x=pitch;
+
+ let forward=(keys.w?1:0)-(keys.s?1:0)-joyY;
+ let side=(keys.d?1:0)-(keys.a?1:0)+joyX;
+ let speed=keys.shift?10:6;
+
+ let dir=new THREE.Vector3();
+ camera.getWorldDirection(dir);
+ dir.y=0;
+ dir.normalize();
+ let right=new THREE.Vector3(-dir.z,0,dir.x);
+
+ camera.position.add(dir.multiplyScalar(forward*speed*dt));
+ camera.position.add(right.multiplyScalar(side*speed*dt));
+
+ camera.position.x=Math.max(-48,Math.min(48,camera.position.x));
+ camera.position.z=Math.max(-48,Math.min(48,camera.position.z));
+
+ velocityY-=22*dt;
+ camera.position.y+=velocityY*dt;
+ if(camera.position.y<=1.7){
+ camera.position.y=1.7;
+ velocityY=0;
+ onGround=true;
+ }
+
+ bots.forEach(b=>botThink(b,dt));
+ if(shooting&&weapon==='rifle')shoot();
+ }
+ renderer.render(scene,camera);
+}
+let lastFrame=performance.now();
+function clockDelta(){
+ let n=performance.now();
+ let d=(n-lastFrame)/1000;
+ lastFrame=n;
+ return d;
+}
+
+addEventListener('keydown',e=>{
+ keys[e.key.toLowerCase()]=true;
+ if(e.code==='Space')jump();
+ if(e.key.toLowerCase()==='r')reload();
+ if(e.key.toLowerCase()==='g')throwGrenade();
+});
+addEventListener('keyup',e=>keys[e.key.toLowerCase()]=false);
+
+addEventListener('pointerdown',e=>{
+ if(e.target.closest('button'))return;
+ look=true;
+ lastX=e.clientX;
+ lastY=e.clientY;
+});
+addEventListener('pointermove',e=>{
+ if(!look)return;
+ yaw-=(e.clientX-lastX)*.005;
+ pitch=Math.max(-1.3,Math.min(1.3,pitch-(e.clientY-lastY)*.005));
+ lastX=e.clientX;
+ lastY=e.clientY;
+});
+addEventListener('pointerup',()=>look=false);
+
+fire.addEventListener('pointerdown',e=>{
+ e.preventDefault();
+ shooting=true;
+ shoot();
+});
+fire.addEventListener('pointerup',()=>shooting=false);
+fire.addEventListener('pointerleave',()=>shooting=false);
+reload.onclick=reload;
+jump.onclick=jump;
+grenade.onclick=throwGrenade;
+weapon.onclick=()=>{
+ weapon=weapon==='rifle'?'shotgun':'rifle';
+ maxAmmo=weapon==='rifle'?30:2;
+ ammo=maxAmmo;
+ updateHUD();
+};
+
+run.addEventListener('pointerdown',()=>keys.shift=true);
+run.addEventListener('pointerup',()=>keys.shift=false);
+run.addEventListener('pointerleave',()=>keys.shift=false);
+
+let stick=document.getElementById('stick');
+stick.addEventListener('pointermove',e=>{
+ if(e.buttons===0)return;
+ let r=stick.getBoundingClientRect();
+ joyX=Math.max(-1,Math.min(1,(e.clientX-r.left-52)/45));
+ joyY=Math.max(-1,Math.min(1,(e.clientY-r.top-52)/45));
+});
+stick.addEventListener('pointerup',()=>{joyX=0;joyY=0});
+stick.addEventListener('pointerleave',()=>{joyX=0;joyY=0});
+
+addEventListener('resize',()=>{
+ if(camera&&renderer){
+ camera.aspect=innerWidth/innerHeight;
+ camera.updateProjectionMatrix();
+ renderer.setSize(innerWidth,innerHeight);
+ }
+});
+</script>
+</body>
+</html>
